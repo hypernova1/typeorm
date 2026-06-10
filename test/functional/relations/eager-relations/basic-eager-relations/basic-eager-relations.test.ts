@@ -67,15 +67,18 @@ describe("relations > eager relations > basic", () => {
             dataSources.map(async (dataSource) => {
                 await prepareData(dataSource)
 
-                const loadedPost = await dataSource.manager.findOne(Post, {
-                    where: {
-                        id: 1,
+                const loadedPost = await dataSource.manager.findOneOrFail(
+                    Post,
+                    {
+                        where: {
+                            id: 1,
+                        },
                     },
-                })
+                )
 
                 // sort arrays because some drivers returns arrays in wrong order, e.g. categoryIds: [2, 1]
-                loadedPost!.categories1.sort((a, b) => a.id - b.id)
-                loadedPost!.categories2.sort((a, b) => a.id - b.id)
+                loadedPost.categories1.sort((a, b) => a.id - b.id)
+                loadedPost.categories2.sort((a, b) => a.id - b.id)
 
                 expect(loadedPost).to.deep.equal({
                     id: 1,
@@ -157,9 +160,9 @@ describe("relations > eager relations > basic", () => {
                 nestedProfile.about = "I am nested!"
                 await dataSource.manager.save(nestedProfile)
 
-                const user = (await dataSource.manager.findOne(User, {
-                    where: { id: 1 },
-                }))!
+                const user = await dataSource.manager.findOneByOrFail(User, {
+                    id: 1,
+                })
                 user.nestedProfile = nestedProfile
                 await dataSource.manager.save(user)
 
@@ -207,9 +210,9 @@ describe("relations > eager relations > basic", () => {
                 nestedProfile.about = "I am nested!"
                 await dataSource.manager.save(nestedProfile)
 
-                const user = (await dataSource.manager.findOne(User, {
-                    where: { id: 1 },
-                }))!
+                const user = await dataSource.manager.findOneByOrFail(User, {
+                    id: 1,
+                })
                 user.nestedProfile = nestedProfile
                 await dataSource.manager.save(user)
 
@@ -230,9 +233,33 @@ describe("relations > eager relations > basic", () => {
                 // The user table should only be joined once, not twice
                 // Previously, eager relations with DeleteDateColumn would
                 // cause the user table to be joined twice with different aliases
-                const userJoinCount = (sql.match(/LEFT JOIN .user./gi) || [])
+                const userJoinCount = (sql.match(/LEFT JOIN .user./gi) ?? [])
                     .length
                 expect(userJoinCount).to.equal(1)
+            }),
+        ))
+
+    it("should not throw QueryFailedError when using partial select with eager relations", () =>
+        Promise.all(
+            dataSources.map(async (dataSource) => {
+                await prepareData(dataSource)
+
+                // Regression test for PR #12499: QueryExpressionMap.clone() did not copy
+                // queryEntity, causing the pagination DISTINCT wrapper's inner
+                // query to omit primary key columns from the SELECT. When eager
+                // relations exist the wrapper references distinctAlias.<Entity>_id
+                // which then could not be found, producing a QueryFailedError.
+                let error: Error | undefined
+                try {
+                    await dataSource.manager.findOne(Post, {
+                        where: { id: 1 },
+                        select: { title: true },
+                    })
+                } catch (e) {
+                    error = e as Error
+                }
+
+                expect(error).to.be.undefined
             }),
         ))
 })
